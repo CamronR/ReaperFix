@@ -1,0 +1,11 @@
+## Interface: 120000, 120001, 120005
+## Title: ReapMeter
+## Notes: Devourer DH dual-phase meter. Shows when Reap will trigger the next phase ability (Void Metamorphosis or Collapsing Star).
+## Notes-zhCN: 恶魔猎手·噬魂者双阶段计量器。显示收割何时触发下一阶段技能（虚空变形或坍缩之星）。
+## Notes-zhTW: 惡魔獵手·噬魂者雙階段計量器。顯示收割何時觸發下一階段技能（虛無惡魔化身或坍縮之星）。
+## Author: Tom Herbert
+## Version: v0.7.1
+## SavedVariables: ReapMeterDB
+
+embeds.xml
+ReapMeter.lua
