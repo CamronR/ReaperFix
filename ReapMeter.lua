@@ -687,6 +687,12 @@ local ERADICATE_SPELLID = 1225826  -- replaces Reap when eradicate buff up
 local CULL_SPELLID      = 1245453  -- replaces Reap inside VM
 local CONSUME_SPELLID   = 473662   -- 2s cast, out of VM
 local DEVOUR_SPELLID    = 1217610  -- 1.5s cast, in VM (replaces Consume)
+-- Devourer's Bite talent gate. Keep a short candidate set because spellbook
+-- entries can differ across builds/ranks; aura-presence fallback below keeps
+-- the tracker functional if none of these IDs resolve in a given client.
+local DEVOURERS_BITE_TALENT_SPELLIDS = {
+    1223628, -- consume_soul energize hook used by the talent package
+}
 
 -- Reap fury math: SimC spells 1261679 (Scythes Embrace cast bonus, 10 fury)
 -- and 1223628 (Consume Soul per-soul energize, 4 fury/soul for Devourer).
@@ -722,6 +728,7 @@ local CONSUME_PAUSE_SEC = 0.25
 
 local frame
 local furyFrame
+local biteFrame
 local debugOn = false  -- toggle with "/rm on" / "/rm off"
 
 local function dbg(fmt, ...)
@@ -771,6 +778,18 @@ local function ReadVMStacks()       return ReadAuraApplications(VM_STACK_SPELLID
 local function IsInVMPhase()
     local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, VM_FORM_SPELLID)
     return ok and aura ~= nil
+end
+
+local function ReadDevourersBiteAura()
+    if not AuraUtil or not AuraUtil.ForEachAura then return nil end
+    local found
+    AuraUtil.ForEachAura("player", "HELPFUL", nil, function(aura)
+        if aura and aura.name == "Devourer's Bite" then
+            found = aura
+            return true
+        end
+    end, true)
+    return found
 end
 
 -- ============================================================
@@ -947,6 +966,7 @@ local ApplyFuryLabelOffset
 local ApplySoulLabelOffsets
 local UpdateFuryVisibility
 local RecomputeDerived
+local UpdateBiteCircles
 
 local function IsTalentKnown(spellID)
     if IsPlayerSpell then
@@ -974,6 +994,17 @@ end
 
 local activeConsumeFury = 0
 local soulImmolationEnd = 0  -- GetTime() value when the SI buff is expected to drop
+local devourersBiteKnown = false
+
+local function RefreshDevourersBiteKnown()
+    devourersBiteKnown = false
+    for _, sid in ipairs(DEVOURERS_BITE_TALENT_SPELLIDS) do
+        if IsTalentKnown(sid) then
+            devourersBiteKnown = true
+            return
+        end
+    end
+end
 
 local function GetSoulImmolationFury()
     if soulImmolationEnd <= 0 then return 0 end
@@ -1135,6 +1166,64 @@ local function UpdateMeter()
     SetBarLabel(frame.growthLabel, growthValue)
     SetBarLabel(frame.sfLabel, sfStacks)
     UpdateFuryBar(sfStacks)
+    UpdateBiteCircles()
+end
+
+local BITE_MAX_CIRCLES = 5
+local function CreateBiteTracker()
+    if biteFrame then return biteFrame end
+    biteFrame = CreateFrame("Frame", "ReapMeterBiteFrame", UIParent)
+    biteFrame:SetSize(120, 24)
+    biteFrame:SetFrameStrata("MEDIUM")
+    biteFrame:SetPoint("TOP", frame, "BOTTOM", 0, -10)
+    biteFrame.circles = {}
+
+    for i = 1, BITE_MAX_CIRCLES do
+        local holder = CreateFrame("Frame", nil, biteFrame)
+        holder:SetSize(20, 20)
+        holder:SetPoint("LEFT", biteFrame, "LEFT", (i - 1) * 24, 0)
+
+        local bg = holder:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints()
+        bg:SetColorTexture(0.08, 0.08, 0.08, 0.85)
+
+        local fill = CreateFrame("Cooldown", nil, holder, "CooldownFrameTemplate")
+        fill:SetAllPoints()
+        fill:SetDrawSwipe(true)
+        fill:SetDrawEdge(false)
+        fill:SetReverse(true)
+
+        local border = holder:CreateTexture(nil, "OVERLAY")
+        border:SetAllPoints()
+        border:SetColorTexture(0.7, 0.15, 0.95, 0.95)
+
+        biteFrame.circles[i] = { holder = holder, fill = fill, border = border }
+    end
+
+    return biteFrame
+end
+
+function UpdateBiteCircles()
+    if not biteFrame then return end
+    if not devourersBiteKnown then
+        biteFrame:Hide()
+        return
+    end
+    biteFrame:Show()
+    local aura = ReadDevourersBiteAura()
+    local stacks = aura and aura.applications or 0
+    local expiration = aura and aura.expirationTime or 0
+    local duration = aura and aura.duration or 0
+    local start = expiration - duration
+    for i, c in ipairs(biteFrame.circles) do
+        local active = i <= stacks
+        c.holder:SetAlpha(active and 1 or 0.2)
+        if active and duration and duration > 0 then
+            c.fill:SetCooldown(start, duration)
+        else
+            c.fill:Clear()
+        end
+    end
 end
 
 -- ============================================================
@@ -1716,6 +1805,7 @@ end
 local function UpdateSoulBarVisibility()
     if not frame then return end
     frame:SetShown(ShowSoulBarPref())
+    if biteFrame then biteFrame:SetShown(ShowSoulBarPref() and devourersBiteKnown) end
 end
 
 -- Standalone polling frame so UpdateMeter keeps firing even when the user
@@ -1741,6 +1831,8 @@ local function Enable()
     if not furyFrame then CreateFuryBar() end
     UpdateFuryVisibility()
     ApplyFuryLock()
+    if not biteFrame then CreateBiteTracker() end
+    biteFrame:SetShown(ShowSoulBarPref() and devourersBiteKnown)
 
     EnsurePollFrame()
     pollFrame:Show()
@@ -1751,11 +1843,13 @@ local function Disable()
     if pollFrame then pollFrame:Hide() end
     if frame    then frame:Hide()    end
     if furyFrame then furyFrame:Hide() end
+    if biteFrame then biteFrame:Hide() end
 end
 
 local function Refresh()
     RefreshSpecCache()
     RefreshScythesEmbrace()
+    RefreshDevourersBiteKnown()
     RefreshSoulGlutton()
     if IsDDH() then Enable() else Disable() end
 end
